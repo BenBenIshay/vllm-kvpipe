@@ -1,14 +1,20 @@
-# HeteroKV decode on Grace Hopper
+# Evaluating HeteroKV with A100 measurements and LLMServingSim
 
-At the paper's 14,724-token operating point, LLMServingSim projects that adding four requests with host-held KV histories increases aggregate decode throughput from **96.81 to 137.36 tokens/s** on a 96 GB GH200. Each request waits **50.96 ms** for its next token, up from **30.99 ms**. With the larger 144 GB GH200 and a 64 GB KV pool, thirteen requests fit entirely on the GPU at the same context length. In that configuration, adding a host-held request costs more time than its extra token repays.
+When the GPU can hold only three complete request histories, can it serve more tokens per second by fetching additional histories from host memory during decode? At 14,724 tokens per request on a simulated 96 GB GH200 with a 16 GB KV pool, four additional requests raised aggregate throughput from **96.81 to 137.36 tokens/s**. The increase came at a cost. Each decode step took **50.96 ms**, up from **30.99 ms**. On a simulated 144 GB GH200 with a 64 GB KV pool, thirteen complete histories fit on the GPU at the same context length. The resident-only batch was fastest there at **319.56 tokens/s**.
 
-The study uses physical A100 measurements to check the simulator and simulated GH200 timings to explore hardware and workload choices. All target results describe one homogeneous decode step with every request ready. A resident keeps its history on the GPU. A rider keeps its history in host memory and stages it on the GPU as the model advances through its layers. Throughput counts one output token per participating request per step.
+For each fixed batch, a **resident** keeps its history on the GPU. A **rider** keeps its history in host memory and stages one layer at a time on the GPU. Every request is ready at the start of the step and produces one token. All requests in a given case have the same context length. Throughput is the number of participating requests divided by the recorded step duration. The study answers three questions.
+
+| Question | Evidence |
+|---|---|
+| How closely does the simulator track measured decode times? | Physical A100 measurements with full transfers and a replay calibrated from reduced-transfer controls. [Error by workload](results/a100_error_by_workload.csv) |
+| When does fetching additional histories help? | 518 native GH200 replays cover contexts, pool sizes and transfer schedules. A further 3,200 replays vary the link rate and available KV memory together across 70 settings and two memory-contention treatments. [Expanded experiment](expanded_study.md) |
+| How well does the admission model choose a batch before seeing its throughput? | Offline choices scored against recorded A100 hardware timings and 15 nominal GH200 simulator configurations. The model supplies the rider count. The outcome comes from the hardware measurement or native replay for that count. [Admission experiment](admission_evaluation.md) |
 
 ![Measured and simulated A100 step durations, and simulated GH200 throughput as riders are added](results/decode_curves.png)
 
 The left panel shows the median and range across available one-resident A100 measurements at a starting context of 1,024. The simulator underestimates the increase in step time at five and six riders. The right panel shows how slowing or serializing host transfers changes the GH200 result at the paper's operating point. The dotted line is the throughput from three GPU-resident requests. [Vector figure](results/decode_curves.pdf)
 
-## What the GH200 sweep covers
+## Context length and KV capacity
 
 We ran **518 native simulator executions** for Qwen2.5-72B with FP8 weights and 16-bit KV. The 401 nominal cases cover five context lengths for each of three memory configurations. Another 117 cases vary link speeds, GPU memory contention, or the overlap schedule at the paper's operating point. For each configuration, we first fill the KV pool with as many complete resident histories as it can hold. We then sweep every rider count that fits two staging slots in the remaining GPU memory and a full history per rider in host memory. This search keeps the resident count fixed. Each gain uses the resident-only baseline for that same hardware, pool and context. [All 518 executions](results/gh200.csv) · [Best choice per configuration](results/gh200_best.csv)
 
@@ -38,7 +44,9 @@ At 14,724 tokens on the 96 GB system with a 16 GB KV pool, four and five riders 
 
 One rider brings about 4.83 GB across the link per step. At 419 GB/s, that transfer alone takes about 11.5 ms. The resident-only batch produces a token every 10.3 ms in aggregate. A fully serialized transfer is therefore already too expensive before adding rider attention or software overhead. In the nominal case, the next layer's transfer can overlap GPU work on the current layer. This is the mechanism the simulation tests.
 
-The manuscript's analytical model projects **1.37×** throughput at four riders. The simulated result is **1.42×**. Both use common A100-derived estimates and published link bandwidth. The simulator determines exposed transfer time from layer dependencies and does not receive the paper's independently specified overlap tail or its predicted mixed-step times. The fourth rider adds less exposed time in the simulation. The difference between the projections is smaller than the changes produced by plausible link and contention assumptions. Neither projection has yet been checked against HeteroKV running on a GH200.
+The expanded experiment separates the effect of KV capacity from the effect of the link. At 14,724 tokens on the simulated 144 GB device with a 419 GB/s inbound link, the shared-queue replay gave a **31.19%** gain with a 16 GB KV pool, **6.90%** with a 32 GB pool and **zero** with a 48 or 64 GB pool. The first tested inbound rate that gave a gain rose from **147 GB/s** for a 16 GB pool to **392 GB/s** for a 32 GB pool. Each comparison uses the resident-only step for the same pool. [Settings and per-setting results](expanded_study.md)
+
+The admission replay tests whether the scheduler could identify a productive count without first timing each candidate. At the 96 GB, 16 GB-pool operating point above, a byte ceiling selected two riders. The calibrated throughput rule selected four. The recorded simulator runs gave **116.03** and **137.36 tokens/s**, respectively. Across the 15 nominal configurations the rule chose the fastest count in nine and came within **4.96%** of the fastest count in all 15. Both rule and simulator use several A100-derived inputs, so these results describe decisions under the stated assumptions. [Policy inputs and scoring](admission_evaluation.md)
 
 ## How well the replay tracks real hardware
 
@@ -66,17 +74,22 @@ The 419 GB/s host-to-GPU and 371 GB/s return rates come from Pie's measurements 
 
 ## Reproduce the study
 
-The HeteroKV implementation used for execution order is revision `1d62196cc4a12c3594553a883bacfd3a053f493b`. The paper's measurement archive is from `0e536905f1cfa60fb35b846ba238289d13aa29f7`. The runner records the LLMServingSim and ASTRA revisions, input hashes, job IDs and case counts in the result manifests. The primary jobs were A100 `2990459`, A100 shared HBM `2990464`, and GH200 `2990466`. Each raw case directory on the study HPC contains the generated trace, simulator configuration, log and result under `~/heterokv-simulator/replays/<job>/<case>/`. [Pinned LLMServingSim source](https://github.com/casys-kaist/LLMServingSim/tree/94ae874bc16523a5b5aafd1b58dbbe5a01f41923)
+The HeteroKV implementation used for execution order is revision `1d62196cc4a12c3594553a883bacfd3a053f493b`. The paper's measurement archive is from `0e536905f1cfa60fb35b846ba238289d13aa29f7`. The runner records the LLMServingSim and ASTRA revisions, input hashes, job IDs and case counts in the result manifests. The primary jobs were A100 `2990459`, A100 shared HBM `2990464`, GH200 `2990466`, and the expanded GH200 sweep `2990546`. Each raw case directory on the study HPC contains the generated trace, simulator configuration, log and result under `~/heterokv-simulator/replays/<job>/<case>/`. The per-case outcomes for all four jobs are included here. [Pinned LLMServingSim source](https://github.com/casys-kaist/LLMServingSim/tree/94ae874bc16523a5b5aafd1b58dbbe5a01f41923)
 
-Run the following on the study cluster. It already has the pinned runtime. For a fresh install, run the supplied `setup_runtime.sh` from the directory in which you want to install the runtime, on an allocated Linux node with Python 3.12 and Apptainer.
+To reproduce the admission scores from the archived outcomes, run `python score_admission.py` from this directory with Python 3.10 or later. To keep the archived files intact, pass `--output-dir` followed by an existing scratch directory. The script writes per-decision results for the main sweeps, the run-disjoint A100 check, and the GH200 step-duration caps. [Scoring details](admission_evaluation.md)
+
+To run the native simulator, clone this branch and enter its study directory. The following commands assume Slurm and the pinned runtime installed under `~/heterokv-simulator`. For a fresh install, run the supplied `setup_runtime.sh` from the directory in which you want to install the runtime, on an allocated Linux node with Python 3.12 and Apptainer. Set `SIM_RUNTIME` to that directory if it differs from the default.
 
 ```sh
-cd ~/heterokv-simulator/vllm-kvpipe/simulator-study
+git clone --branch llmservingsim-study https://github.com/BenBenIshay/vllm-kvpipe.git
+cd vllm-kvpipe/simulator-study
 sbatch run_hpc.sh a100
 sbatch run_hpc.sh a100_memory
 sbatch run_hpc.sh gh200
 # After all three jobs complete, check raw outputs and rebuild the summaries.
-~/heterokv-simulator/pyenv/bin/python analyze_study.py
+"${SIM_RUNTIME:-$HOME/heterokv-simulator}/pyenv/bin/python" analyze_study.py
+# The expanded runner checks earlier GH200 cycle counts against results/gh200.csv.
+sbatch expanded_hpc.sh
 # Optional, in a Python environment with matplotlib installed.
 python plot_study.py
 ```
