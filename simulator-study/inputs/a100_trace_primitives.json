@@ -1,0 +1,48 @@
+[
+  {
+    "trace": "TR_c1024_minb_r0.json.gz",
+    "sha256": "99e09615077fe36c3b89b4df6586953e45919092171cc9fa6c5e6a8bc8b6f8d7",
+    "riders": 0,
+    "n_forward": 48,
+    "warmup_forward_excluded": 3,
+    "samples": 45,
+    "excluded": {},
+    "layer_sample_count_per_forward": 63,
+    "compute_stream": 7,
+    "median": {
+      "resident_attention_ns": 18077.190476190477,
+      "rider_attention_ns": 0,
+      "prefix_to_resident_attention_ns": 68079.31746031746,
+      "layer_kernel_busy_ns": 668911.4603174604,
+      "forward_kernel_busy_ns": 42820850.000000015,
+      "nonlayer_forward_kernel_busy_ns": 12160.333333387971,
+      "forward_wall_ns_instrumented": 44758969.0,
+      "kernel_busy_ns_until_next_forward": 43778677.000000015,
+      "outside_forward_kernel_busy_ns": 955355.0
+    }
+  },
+  {
+    "trace": "TR_c1024_minb_r3.json.gz",
+    "sha256": "67f692619c83359cc1a7f39940d9019978d290736e5ddc4952bfe3423513f5ec",
+    "riders": 3,
+    "n_forward": 48,
+    "warmup_forward_excluded": 3,
+    "samples": 44,
+    "excluded": {
+      "noncanonical kernel ordering": 1
+    },
+    "layer_sample_count_per_forward": 63,
+    "compute_stream": 7,
+    "median": {
+      "resident_attention_ns": 21966.357142857145,
+      "rider_attention_ns": 23978.277777777777,
+      "prefix_to_resident_attention_ns": 73431.11111111111,
+      "layer_kernel_busy_ns": 736210.7063492064,
+      "forward_kernel_busy_ns": 47131762.000000015,
+      "nonlayer_forward_kernel_busy_ns": 12662.047619111836,
+      "forward_wall_ns_instrumented": 74057161.0,
+      "kernel_busy_ns_until_next_forward": 48126921.000000015,
+      "outside_forward_kernel_busy_ns": 994756.9999999998
+    }
+  }
+]
