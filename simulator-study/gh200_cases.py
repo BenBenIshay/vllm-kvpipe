@@ -92,7 +92,7 @@ TARGET_VARIANTS = (
 
 
 def _cases_for_point(hardware, context, pool_gb, scenario):
-    pool_bytes = pool_gb * 1_000_000_000
+    pool_bytes = int(round(pool_gb * 1_000_000_000))
     blocks = (context + BLOCK_TOKENS - 1) // BLOCK_TOKENS
     physical_layer = blocks * BLOCK_TOKENS * KV_BYTES_PER_TOKEN_LAYER
     useful_layer = context * KV_BYTES_PER_TOKEN_LAYER
